@@ -1,117 +1,53 @@
-#include <errno.h>
-#define _POSIX_C_SOURCE 199309L
-#include <stdint.h>
+#include <pthread.h>
+#include <stddef.h>
+#include "base64.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
-#include "base64.h"
 
-#define ITERATIONS 50
-
-// Prevent compiler from optimizing away the function calls under -O3
-static volatile size_t sink = 0;
-
-static double get_time_sec(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return ts.tv_sec + ts.tv_nsec * 1e-9;
-}
-
-static void benchmark_size(const char *label, size_t size_bytes, bool url_safe) {
-    // Allocate raw input buffer
-    uint8_t *raw_input = malloc(size_bytes);
-    if (!raw_input) {
-        perror("malloc raw_input");
-        exit(EXIT_FAILURE);
-    }
-
-    // Fill with deterministic pseudo-random bytes
-    for (size_t i = 0; i < size_bytes; i++) {
-        raw_input[i] = (uint8_t)((i * 31 + 17) & 0xFF);
-    }
-
-    // Allocate encoded and decoded buffers using your header helpers
-    size_t max_enc_len = base64_encode_len(size_bytes);
-    char *encoded = malloc(max_enc_len);
-    if (!encoded) {
-        perror("malloc encoded");
-        exit(EXIT_FAILURE);
-    }
-
-    // Perform one encode to get exact encoded length for the decode benchmark
-    size_t actual_enc_len = base64_encode(raw_input, size_bytes, encoded, url_safe);
-
-    size_t max_dec_len = base64_decode_len(actual_enc_len);
-    uint8_t *decoded = malloc(max_dec_len);
-    if (!decoded) {
-        perror("malloc decoded");
-        exit(EXIT_FAILURE);
-    }
-
-    // Sanity check: verify round-trip accuracy before timing
-    size_t actual_dec_len = base64_decode(encoded, actual_enc_len, decoded);
-    if (actual_dec_len != size_bytes || memcmp(raw_input, decoded, size_bytes) != 0) {
-        fprintf(stderr, "Error: Round-trip verification failed for %s!\n", label);
-        exit(EXIT_FAILURE);
-    }
-
-    // --- 1. Benchmark Encoding ---
-    double enc_min = 1e9;
-    double enc_total = 0.0;
-
-    for (int i = 0; i < ITERATIONS; i++) {
-        double start = get_time_sec();
-        sink = base64_encode(raw_input, size_bytes, encoded, url_safe);
-        double elapsed = get_time_sec() - start;
-
-        enc_total += elapsed;
-        if (elapsed < enc_min) enc_min = elapsed;
-    }
-
-    // --- 2. Benchmark Decoding ---
-    double dec_min = 1e9;
-    double dec_total = 0.0;
-
-    for (int i = 0; i < ITERATIONS; i++) {
-        double start = get_time_sec();
-        sink = base64_decode(encoded, actual_enc_len, decoded);
-        double elapsed = get_time_sec() - start;
-
-        dec_total += elapsed;
-        if (elapsed < dec_min) dec_min = elapsed;
-    }
-
-    double mb = (double)size_bytes / (1024.0 * 1024.0);
-    double enc_peak_mbps = mb / enc_min;
-    double dec_peak_mbps = mb / dec_min;
-
-    printf("%-14s | Encode: %8.2f MB/s (min %6.3f ms) | Decode: %8.2f MB/s (min %6.3f ms)\n",
-           label,
-           enc_peak_mbps, (enc_min * 1000.0),
-           dec_peak_mbps, (dec_min * 1000.0));
-
-    free(raw_input);
-    free(encoded);
-    free(decoded);
-}
+const size_t input_size = 10 * 1024 * 1024; // 10 MB
+const size_t output_size = ((input_size + 2) / 3) * 4 + 1;
+const int iterations = 100; // 10 MB * 100 = 1 GB
 
 int main(void) {
-    printf("Benchmarking base64.h (%d iterations per size)...\n", ITERATIONS);
-    printf("-------------------------------------------------------------------------------------\n");
+    // Attempt to force MacOS to use the Performance Core.
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
 
-    // 1. L1 Cache size (~4 KB)
-    benchmark_size("4 KB (L1)", 4 * 1024, false);
+    // Allocate standard buffers
+    uint8_t *src = malloc(input_size);
+    char *dst    = malloc(output_size);
+    if (!src || !dst) return 1;
 
-    // 2. L2 Cache size (~256 KB)
-    benchmark_size("256 KB (L2)", 256 * 1024, false);
+    // Fill input with sample bytes
+    memset(src, 0xAB, input_size);
 
-    // 3. L3 Cache size (~4 MB)
-    benchmark_size("4 MB (L3)", 4 * 1024 * 1024, false);
+    // Loads stuff into CPU cache
+    volatile size_t sink = base64_encode(src, input_size, dst, false);
 
-    // 4. Main RAM / Memory bandwidth bound (~64 MB)
-    benchmark_size("64 MB (RAM)", 64 * 1024 * 1024, false);
+    // Start timer
+    struct timespec start, end;
+    clock_gettime(CLOCK_MONOTONIC, &start);
 
-    printf("-------------------------------------------------------------------------------------\n");
+    for (int i = 0; i < iterations; i++) {
+        sink += base64_encode(src, input_size, dst, false);
+    }
+
+    // Stop timer
+    clock_gettime(CLOCK_MONOTONIC, &end);
+
+    // Prevent 'sink' from being optimized away by -O3
+    if (sink == 0) printf("ignore\n");
+
+    // Calculate elapsed time and speed
+    double nano_to_sec = (end.tv_nsec - start.tv_nsec) / 1e9;
+    double elapsed = (end.tv_sec - start.tv_sec) + nano_to_sec;
+    double total_mb = (double)(input_size * iterations) / (1024.0 * 1024.0);
+    double mb_per_sec = total_mb / elapsed;
+
+    printf("Encoded %.0f MB in %.3f seconds\n", total_mb, elapsed);
+    printf("Throughput: %.2f MB/s (%.2f GB/s)\n", mb_per_sec, mb_per_sec / 1024.0);
+
+    free(src);
+    free(dst);
     return 0;
 }
