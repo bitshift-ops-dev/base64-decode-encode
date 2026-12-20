@@ -86,7 +86,7 @@ size_t base64_encode(const void *input, size_t length, char encoded[], bool url_
 }
 
 size_t base64_decode(const char encoded[], size_t length, void *decoded) {
-    if (length == 0) return 0;
+    if (length == 0 || length % 4 != 0) return 0;
 
     uint8_t *out_bytes = (uint8_t *)decoded;
     uint64_t output_i = 0;
