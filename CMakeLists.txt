@@ -8,7 +8,6 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS TRUE)
 
 option(BUILD_TESTS "Build the Base64 unit tests" ON)
 option(BUILD_BENCH "Build the Base64 benchmark executable" ON)
-option(CLI "Build the Base64 CLI executable" OFF)
 
 # Build Base64 as a reusable static library
 add_library(base64_lib STATIC src/base64.c)
@@ -20,18 +19,6 @@ if(MSVC)
     target_compile_options(base64_lib PRIVATE /W4 /WX)
 else()
     target_compile_options(base64_lib PRIVATE -Wall -Wextra -Werror)
-endif()
-
-# Optional CLI build
-if(CLI)
-    add_executable(base64 src/cli.c)
-    target_link_libraries(base64 PRIVATE base64_lib)
-
-    if(MSVC)
-        target_compile_options(base64 PRIVATE /W4 /WX)
-    else()
-        target_compile_options(base64 PRIVATE -Wall -Wextra -Werror)
-    endif()
 endif()
 
 # Unit Testing
@@ -55,7 +42,7 @@ if(BUILD_BENCH)
 endif()
 
 # Fallback demo executable
-if(NOT BUILD_TESTS AND NOT CLI AND NOT BUILD_BENCH)
+if(NOT BUILD_TESTS AND NOT BUILD_BENCH)
     add_executable(b64 src/main.c)
     target_link_libraries(b64 PRIVATE base64_lib)
 endif()
