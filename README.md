@@ -19,6 +19,12 @@ ctest --test-dir build --output-on-failure
 cmake -B build -DBUILD_TESTS=OFF
 cmake --build build
 ```
+**Benchmark:**
+```sh
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_BENCH=ON
+cmake --build build-release
+./build-release/bench_base64
+```
 
 **Sample Code:**
 ```c
